@@ -127,15 +127,6 @@ static const char *capable_state(uint8_t v)
 	}
 }
 
-static const char *overflow_state(uint8_t v)
-{
-	switch (v) {
-	case 0: return "No overflow";
-	case 1: return "Overflow occurred";
-	default: return "Reserved";
-	}
-}
-
 static const char *threshold_type(uint8_t v)
 {
 	switch (v) {
@@ -261,27 +252,73 @@ static void print_partial_scrub(uint16_t offset, uint16_t count,
 		       capable_state(field_u8(buf, offset, 0x03)));
 }
 
+static const char *ecs_entry_type(uint8_t v)
+{
+	switch (v & 3) {
+	case 0: return "Per DRAM";
+	case 1: return "Per FRU";
+	default: return "Reserved";
+	}
+}
+
+static const char *ecs_threshold(uint8_t v)
+{
+	switch (v & 7) {
+	case 3: return "256";
+	case 4: return "1024";
+	case 5: return "4096";
+	default: return "Reserved";
+	}
+}
+
+/* True when the whole field is inside the returned window. */
+static bool ecs_field_full(uint16_t offset, uint16_t count,
+			   uint16_t field_off, uint16_t field_len)
+{
+	return field_off >= offset &&
+	       (uint32_t)field_off + field_len <= (uint32_t)offset + count;
+}
+
 static void print_ddr5_ecs(uint16_t offset, uint16_t count, const uint8_t *buf)
 {
+	uint32_t base;
+
 	printf("Readable attributes (DDR5 ECS):\n");
-	if (field_in_window(offset, count, 0x00, 1))
-		printf("  ECS Mode:         0x%02x (%s)\n",
-		       field_u8(buf, offset, 0x00),
-		       disabled_enabled(field_u8(buf, offset, 0x00)));
-	if (field_in_window(offset, count, 0x01, 1))
-		printf("  ECS Interval:     0x%02x (%s)\n",
-		       field_u8(buf, offset, 0x01),
-		       field_u8(buf, offset, 0x01) == 0 ? "Default" : "Custom");
-	if (field_in_window(offset, count, 0x02, 1))
-		printf("  ECS Status:       0x%02x (%s)\n",
-		       field_u8(buf, offset, 0x02),
-		       progress_status(field_u8(buf, offset, 0x02)));
-	if (field_in_window(offset, count, 0x03, 1))
-		printf("  ECS Log Count:    %u\n", field_u8(buf, offset, 0x03));
-	if (field_in_window(offset, count, 0x04, 1))
-		printf("  ECS Log Overflow: 0x%02x (%s)\n",
-		       field_u8(buf, offset, 0x04),
-		       overflow_state(field_u8(buf, offset, 0x04)));
+	if (ecs_field_full(offset, count, 0, 1)) {
+		uint8_t log_cap = field_u8(buf, offset, 0);
+
+		printf("  Log Entry Type: 0x%02x (%s)\n",
+		       log_cap & 3, ecs_entry_type(log_cap));
+	}
+
+	/* Byte 0 is shared. Each following FRU record is 4 bytes. */
+	for (base = 1; base < (uint32_t)offset + count; base += 4) {
+		uint16_t rec = (uint16_t)base;
+		int any = ecs_field_full(offset, count, rec, 1) ||
+			  ecs_field_full(offset, count, (uint16_t)(rec + 1), 2) ||
+			  ecs_field_full(offset, count, (uint16_t)(rec + 3), 1);
+
+		if (!any)
+			continue;
+		printf("  FRU %u:\n", (unsigned)((base - 1) / 4));
+		if (ecs_field_full(offset, count, rec, 1)) {
+			uint8_t cap = field_u8(buf, offset, rec);
+
+			printf("    Real-time Reporting Capable: %u\n", cap & 1);
+		}
+		if (ecs_field_full(offset, count, (uint16_t)(rec + 1), 2)) {
+			uint16_t cfg = field_u16(buf, offset, (uint16_t)(rec + 1));
+			uint8_t th = cfg & 7;
+			uint8_t row = (cfg >> 3) & 1;
+
+			printf("    Threshold: 0x%x (%s)\n", th, ecs_threshold(th));
+			printf("    Codeword/Row: %u (%s)\n",
+			       row, row ? "Codeword" : "Row");
+		}
+		if (ecs_field_full(offset, count, (uint16_t)(rec + 3), 1))
+			printf("    Flags: 0x%02x\n",
+			       field_u8(buf, offset, (uint16_t)(rec + 3)));
+	}
 }
 
 static void print_cvme(uint16_t offset, uint16_t count, const uint8_t *buf)

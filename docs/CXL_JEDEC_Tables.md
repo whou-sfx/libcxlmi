@@ -106,27 +106,24 @@
 |-------|-------------|
 | Feature Identifier | UUID for DDR5 ECS Control Feature |
 | Feature Index | 0Dh |
-| Get Feature Size | 06h |
-| Set Feature Size | 06h |
+| Get Feature Size | n*4+1, n = number of memory-media FRUs |
+| Set Feature Size | n*2+1 |
 
 ### DDR5 ECS Control Feature Readable Attributes (Table 8-225)
 
 | Byte Offset | Length | Description |
 |-------------|--------|-------------|
-| 00h | 1h | ECS Mode: 00h = Disabled, 01h = Enabled, 02h-FFh = Reserved |
-| 01h | 1h | ECS Interval: 00h = Default, 01h-FFh = Custom interval |
-| 02h | 1h | ECS Status: 00h = Not in progress, 01h = In progress, 02h-FFh = Reserved |
-| 03h | 1h | ECS Log Count: Number of ECS events logged |
-| 04h | 1h | ECS Log Overflow: 00h = No overflow, 01h = Overflow occurred |
-| 05h | 1h | Reserved |
+| 00h | 1h | ECS Log Capability. Bits[1:0]: 00b = Per DRAM, 01b = Per FRU, others reserved |
+| 01h | 4h * n | One record per FRU: Capabilities (1), Configurations (2, little-endian), Flags (1) |
+| | | Capabilities bit0: Real-time Reporting Capable. 0 = not capable |
+| | | Configurations bits[2:0]: threshold 011b = 256, 100b = 1024, 101b = 4096. Bit3: 0 = counts rows, 1 = counts codewords |
 
 ### DDR5 ECS Control Feature Writable Attributes (Table 8-226)
 
 | Byte Offset | Length | Description |
 |-------------|--------|-------------|
-| 00h | 1h | ECS Mode: 00h = Disable, 01h = Enable |
-| 01h | 1h | ECS Interval: 00h = Default, 01h-FFh = Custom interval |
-| 02h | 4h | Reserved |
+| 00h | 1h | ECS Log Capability. Bits[1:0] same as Get |
+| 01h | 2h * n | One configuration word per FRU. Same threshold and codeword/row bits as Get. Bit4 is the reset pulse |
 
 ---
 
