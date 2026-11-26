@@ -22,6 +22,7 @@ typedef uint32_t u32;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <libcxlmi.h>
 
@@ -115,6 +116,56 @@ int vu_mb_lock(struct cxlmi_endpoint *ep)
 	vulock req = { .vuCmdId = VULOCK, 0 };
 	int rc = cxlmi_cmd_vendor_specific(ep, NULL, OPCODE_VU,
 					   &req, sizeof(req), NULL, 0);
+
+	if (rc)
+		fprintf(stderr, "vu-lock failed (rc=%d)\n", rc);
+	return rc;
+}
+
+#define VU_BG_RETRY_MS       100u
+#define VU_BG_INITIAL_WAIT_S 15u
+
+/*
+ * Waits for a VU command that returned Background Command Started, then
+ * leaves the VU mailbox locked (replaces vu_mb_lock for that command).
+ *
+ * Background Operation Status (0002h) is prohibited on the mailbox, and
+ * the kernel returns Background Command Started without waiting. While the
+ * VU command is the background command, the device answers every 0xCC53
+ * with Busy, so VULOCK is retried until accepted: that marks completion
+ * and restores the locked state. The background command's own return code
+ * is not visible to the host; callers must read the result back.
+ */
+int vu_wait_bg_lock(struct cxlmi_endpoint *ep, unsigned int timeout_ms)
+{
+	vulock req = { .vuCmdId = VULOCK, 0 };
+	unsigned int waited_ms = 0;
+	int rc;
+
+	/*
+	 * Temporary fix: give the background command time to finish before
+	 * touching the mailbox. The device's background completion rewrites
+	 * the command/payload registers, so a command sent right after
+	 * Background Command Started can be replaced by stale data.
+	 */
+	printf("vu: background command started, waiting %u s\n",
+	       VU_BG_INITIAL_WAIT_S);
+	sleep(VU_BG_INITIAL_WAIT_S);
+
+	for (;;) {
+		rc = cxlmi_cmd_vendor_specific(ep, NULL, OPCODE_VU,
+					       &req, sizeof(req), NULL, 0);
+		if (rc != CXLMI_RET_BUSY)
+			break;
+		if (waited_ms >= timeout_ms) {
+			fprintf(stderr,
+				"vu-lock: device still busy after %u ms\n",
+				timeout_ms);
+			return -1;
+		}
+		usleep(VU_BG_RETRY_MS * 1000u);
+		waited_ms += VU_BG_RETRY_MS;
+	}
 
 	if (rc)
 		fprintf(stderr, "vu-lock failed (rc=%d)\n", rc);

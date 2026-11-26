@@ -160,6 +160,7 @@ static int fwdownload_send(struct cxlmi_endpoint *ep, uint32_t action,
 	struct fwdownload_req_buf req_buf;
 	size_t req_sz;
 	int rc, lock_rc;
+	int bg_done = 0;
 	int is_begin = action == FWDOWNLOAD_ACTION_BEGIN ||
 		       action == FWDOWNLOAD_ACTION_BEGIN_SOC_RT;
 
@@ -187,7 +188,21 @@ static int fwdownload_send(struct cxlmi_endpoint *ep, uint32_t action,
 	rc = cxlmi_cmd_vendor_specific(ep, NULL, OPCODE_VU,
 				       &req_buf, req_sz, rsp, sizeof(*rsp));
 
-	lock_rc = vu_mb_lock(ep);
+	/*
+	 * The device turns a command that runs past its 1.5 s mailbox
+	 * timeout (e.g. checksum + SHA384 of a large Union member on the last
+	 * DATA chunk) into a background command. vu_wait_bg_lock retries
+	 * VULOCK until the device stops answering Busy.
+	 */
+	if (rc == CXLMI_RET_BACKGROUND) {
+		printf("vu-dlunion: action=%u running in background, waiting\n",
+		       action);
+		rc = 0;
+		bg_done = 1;
+		lock_rc = vu_wait_bg_lock(ep, FW_DLUNION_OP_TIMEOUT_MS);
+	} else {
+		lock_rc = vu_mb_lock(ep);
+	}
 
 	if (rc) {
 		if (rc > 0)
@@ -200,6 +215,23 @@ static int fwdownload_send(struct cxlmi_endpoint *ep, uint32_t action,
 	}
 	if (lock_rc)
 		return -1;
+
+	/*
+	 * The background command's response payload is not returned to the
+	 * host, so rsp is empty. Read the session state back with QUERY.
+	 * BEGIN cannot be resynced this way: its session id is in the lost
+	 * response.
+	 */
+	if (bg_done) {
+		if (is_begin) {
+			fprintf(stderr,
+				"vu-dlunion: BEGIN completed in background, session id unknown\n");
+			return -1;
+		}
+		return fwdownload_send(ep, FWDOWNLOAD_ACTION_QUERY,
+				       session_or_partition, 0, 0, NULL, 0,
+				       rsp);
+	}
 
 	if (rsp->version != FW_DLUNION_VERSION) {
 		fprintf(stderr,

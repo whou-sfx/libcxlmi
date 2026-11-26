@@ -29,6 +29,8 @@ typedef uint32_t u32;
 
 #include "mbcci-sfx.h"
 
+#define VU_DLPT_BG_TIMEOUT_MS 60000u
+
 #define VU_DLPT_USAGE \
 	"vu-dlpt --input <file>"
 
@@ -130,6 +132,17 @@ int cmd_vu_dlpt(struct cxlmi_endpoint *ep, int argc, char **argv)
 		return rc;
 
 	rc = ptupdate_send(ep, pt, VU_DLPT_SIZE);
+	/* PT update can exceed the 1.5 s mailbox timeout (e.g. while a NOR
+	 * operation is still being cancelled). Its result is then not visible
+	 * to the host; wait until the device stops answering Busy. */
+	if (rc == CXLMI_RET_BACKGROUND) {
+		printf("vu-dlpt: running in background, waiting\n");
+		rc = vu_wait_bg_lock(ep, VU_DLPT_BG_TIMEOUT_MS);
+		if (rc == 0)
+			printf("vu-dlpt done in background: result not reported to host, "
+			       "check device log for 'ptupdate: backup and primary write complete'\n");
+		return rc;
+	}
 	if (rc) {
 		if (rc > 0)
 			fprintf(stderr, "vu-dlpt failed: %s\n",

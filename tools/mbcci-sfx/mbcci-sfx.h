@@ -175,6 +175,7 @@ typedef int (*vu_dlcfg_send_fn)(struct cxlmi_endpoint *ep, void *ctx,
 
 int vu_mb_unlock(struct cxlmi_endpoint *ep);
 int vu_mb_lock(struct cxlmi_endpoint *ep);
+int vu_wait_bg_lock(struct cxlmi_endpoint *ep, unsigned int timeout_ms);
 int parse_vu_dlcfg_req(int argc, char **argv, struct vu_dlcfg_params *params);
 int vu_dlcfg_file(struct cxlmi_endpoint *ep,
 		  const struct vu_dlcfg_params *params,
